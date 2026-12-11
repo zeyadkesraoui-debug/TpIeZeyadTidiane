@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include "rgb_lcd.h"
+#include <ESP32Encoder.h>
 
 rgb_lcd lcd;
   const int BP0 = 0;
@@ -13,8 +14,12 @@ rgb_lcd lcd;
   int etatBP0;
   int etatBP1;
   int etatBP2; 
+  ESP32Encoder encodeur;
 
 void setup() {
+  encodeur.attachFullQuad(23, 19);   // A = IO23, B = IO19
+  encodeur.clearCount();
+
   pinMode(ON, OUTPUT);
   digitalWrite(ON, LOW);          
   pinMode(SGN, OUTPUT);
@@ -59,5 +64,7 @@ void loop() {
   lcd.setCursor(0, 1);
   lcd.printf("%d %d %d  POT =%4d", etatBP0, etatBP1, etatBP2,valeurPot);
   delay(200);
-  
+
+  long compte = encodeur.getCount();
+  Serial.printf("Codeur = %ld\n", compte);
 }
