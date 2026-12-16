@@ -2,89 +2,106 @@
 #include "rgb_lcd.h"
 #include <ESP32Encoder.h>
 
+// ---- Hacheur DRV8838 ----
+const int PIN_PWM  = 27;     // ENABLE
+const int PIN_SGN  = 26;     // PHASE
+const int PIN_ON   = 25;     // /SLEEP
+const int PWM_FREQ = 25000;  // 25 kHz
+const int PWM_RES  = 11;     // 0..2047
+
+// ---- IHM / capteurs ----
+const int BP0 = 0;    // bleu
+const int BP1 = 2;
+const int BP2 = 12;   // vert
+const int POT = 33;
+const int IR0 = 36;
+const int SEUIL_IR = 1500;   // milieu entre ~530 (loin) et ~4060 (devant)
+
 rgb_lcd lcd;
-  const int BP0 = 0;
-  const int BP1 = 2;
-  const int BP2 = 12;
-  const int POT=33;
-  const int ON =25;
-  const int SGN=26;
-  const int PWM=27;
-  const int IR0 = 36;
-  const int SEUIL_IR = 1500;   // milieu entre ~530 (loin) et ~4060 (devant)
-  bool initFait = false;
-  int valeurIR;
-  int valeurPot;
-  int etatBP0;
-  int etatBP1;
-  int etatBP2; 
-  ESP32Encoder encodeur;
+ESP32Encoder encodeur;
+bool initFait = false;
+bool moteurActif = false;
+
+void moteurOn() {
+  digitalWrite(PIN_ON, HIGH);
+  ledcWrite(PIN_PWM, 0);
+  moteurActif = true;
+}
+
+void moteurOff() {
+  digitalWrite(PIN_ON, LOW);
+  ledcWrite(PIN_PWM, 0);
+  moteurActif = false;
+}
+
+void moteurCommande(bool sens, int duty) {   // duty = 0..2047
+  digitalWrite(PIN_SGN, sens);
+  ledcWrite(PIN_PWM, constrain(duty, 0, 2047));
+}
 
 void setup() {
-  encodeur.attachFullQuad(23, 19);   // A = IO23, B = IO19
+  Serial.begin(115200);
+
+  pinMode(PIN_SGN, OUTPUT);
+  pinMode(PIN_ON, OUTPUT);
+  digitalWrite(PIN_ON, LOW);                 // hacheur désactivé au repos
+  if (!ledcAttach(PIN_PWM, PWM_FREQ, PWM_RES)) {
+    Serial.printf("Erreur ledcAttach : vérifier broche / fréquence / résolution\n");
+  }
+  ledcWrite(PIN_PWM, 0);
+
+  encodeur.attachFullQuad(23, 19);           // A = IO23, B = IO19
   encodeur.clearCount();
 
-  pinMode(ON, OUTPUT);
-  digitalWrite(ON, LOW);          
-  pinMode(SGN, OUTPUT);
-  ledcAttach(PWM, 25000, 11);      
-  ledcWrite(PWM, 0);           
-
-  Serial.begin(115200);
   Wire1.setPins(15, 5);
   lcd.begin(16, 2, LCD_5x8DOTS, Wire1);
   lcd.setRGB(255, 0, 255);
-  lcd.printf("Trieur de balles");
+  lcd.print("Trieur de balls");
 
   pinMode(BP0, INPUT_PULLUP);
-  pinMode(BP1, INPUT_PULLUP); 
+  pinMode(BP1, INPUT_PULLUP);
   pinMode(BP2, INPUT_PULLUP);
   Serial.println("Trieur de balles - demarrage");
 }
 
 void loop() {
-  valeurPot = analogRead(POT);
-  valeurIR = analogRead(IR0);
-  etatBP0 = digitalRead(BP0);
-  etatBP1 = digitalRead(BP1);
-  etatBP2 = digitalRead(BP2);
+  int valeurPot = analogRead(POT);
+  int valeurIR  = analogRead(IR0);
+  int etatBP0 = digitalRead(BP0);
+  int etatBP1 = digitalRead(BP1);
+  int etatBP2 = digitalRead(BP2);
 
   // ---- initialisation : tourner jusqu'à voir le bras ----
   if (!initFait) {
-    if (valeurIR > SEUIL_IR) {      // bras détecté
-      ledcWrite(PWM, 0);
+    if (valeurIR > SEUIL_IR) {               // bras détecté
+      moteurOff();
       encodeur.clearCount();
       initFait = true;
     } else {
-      digitalWrite(SGN, LOW);
-      digitalWrite(ON, HIGH);
-      ledcWrite(PWM, 650);
+      if (!moteurActif) moteurOn();
+      moteurCommande(LOW, 650);
     }
     Serial.printf("IR0 = %d\n", valeurIR);
-    return;                         // rien d'autre tant que l'init n'est pas finie
+    return;
   }
 
-  // ---- ton code normal ----
-  int rapport = map(valeurPot, 0, 4095, 0, 2048);
-  ledcWrite(PWM, rapport);
+  // ---- commande manuelle ----
+  int duty = map(valeurPot, 0, 4095, 0, 2047);
 
-  if (etatBP0 == 0) {            // bouton bleu : avant
-    digitalWrite(SGN, LOW);
-    digitalWrite(ON, HIGH);
-  } else if (etatBP2 == 0) {     // bouton vert : arrière
-    digitalWrite(SGN, HIGH);
-    digitalWrite(ON, HIGH);
-  } else {                       // aucun bouton : hacheur désactivé
-    digitalWrite(ON, LOW);
+  if (etatBP0 == LOW) {                      // bleu : avant
+    if (!moteurActif) moteurOn();
+    moteurCommande(LOW, duty);
+  } else if (etatBP2 == LOW) {               // vert : arrière
+    if (!moteurActif) moteurOn();
+    moteurCommande(HIGH, duty);
+  } else {                                   // aucun bouton
+    moteurOff();
   }
 
-  Serial.printf("BP0=%d BP1=%d BP2=%d\n", etatBP0, etatBP1, etatBP2);
-  Serial.printf("Pot = %d\n", valeurPot);
+  int64_t compte = encodeur.getCount();
+  Serial.printf("BP0=%d BP1=%d BP2=%d  Pot=%d  Codeur=%lld  IR0=%d\n",
+                etatBP0, etatBP1, etatBP2, valeurPot, compte, valeurIR);
   lcd.setCursor(0, 1);
-  lcd.printf("%d %d %d  POT =%4d", etatBP0, etatBP1, etatBP2,valeurPot);
+  lcd.printf("%d %d %d  POT=%4d", etatBP0, etatBP1, etatBP2, valeurPot);
   delay(200);
-
-  long compte = encodeur.getCount();
-  Serial.printf("Codeur = %ld\n", compte);
-  Serial.printf("IR0 = %d\n", valeurIR);
 }
